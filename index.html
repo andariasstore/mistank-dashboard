@@ -211,7 +211,13 @@ async function load(){
 }
 refresh.addEventListener('click',load);
 client.channel('lakamistank-dashboard').on('postgres_changes',{event:'*',schema:'public',table:'lakamistank'},event=>{
- if(event.eventType === 'INSERT') playNewDataSound();
+ if(event.eventType === 'UPDATE' &&
+    Object.prototype.hasOwnProperty.call(event.old ?? {}, 'colly') &&
+    Object.prototype.hasOwnProperty.call(event.new ?? {}, 'colly') &&
+    (event.old.colly === null || event.old.colly === '') &&
+    event.new.colly !== null && event.new.colly !== '') {
+  playNewDataSound();
+ }
  load();
 }).subscribe(state=>{
  status.textContent=state==='SUBSCRIBED'?'Realtime aktif':state==='CHANNEL_ERROR'||state==='TIMED_OUT'?'Realtime terputus':'Menghubungkan…';
