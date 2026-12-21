@@ -9,6 +9,7 @@
 .cell-content{display:flex;align-items:center;justify-content:space-between;gap:6px}.copy-cell{flex-shrink:0;padding:5px 8px;font-size:12px;background:#e2e8f0;color:#172033}
 .data-card{position:relative;border:1px solid #e2e8f0;border-radius:10px;padding:12px;margin-bottom:8px;background:#f8fafc}.data-card>div+div{margin-top:8px}.data-card small{display:block;font-weight:600}.cell-content{overflow-wrap:anywhere}.cell-content span{min-width:0}
 .new-badge{position:absolute;top:12px;right:12px;background:#dcfce7;color:#166534;font-size:10px;font-weight:700;padding:3px 8px;border-radius:6px}
+.tabs{display:flex;gap:8px;margin-bottom:12px}.tabs button{flex:1;background:#e2e8f0;color:#172033}.tabs button[aria-selected="true"]{background:#2563eb;color:white}
 </style>
 </head>
 <body>
@@ -16,7 +17,7 @@
 <header><h1>Mistank Dashboard</h1><span id="status" role="status">Menghubungkan…</span></header>
 <main>
 <section><small>Total data</small><div id="total">—</div></section>
-<section><h2>Data lakamistank</h2><div id="rows"></div><div id="message" role="status">Memuat data…</div></section>
+<section><h2>Data lakamistank</h2><div class="tabs" role="tablist" aria-label="Filter new"><button type="button" role="tab" id="tab-false" aria-selected="true" aria-controls="rows">Baru</button><button type="button" role="tab" id="tab-true" aria-selected="false" aria-controls="rows">Sudah disalin</button></div><div id="rows" role="tabpanel" aria-labelledby="tab-false"></div><div id="message" role="status">Memuat data…</div></section>
 </main>
 <footer><button id="refresh" type="button">Muat ulang</button></footer>
 </div>
@@ -25,16 +26,13 @@ import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js
 const client = createClient('https://gwifvnzbkqkdcithogwj.supabase.co','sb_publishable_czWvmOvvpVNWJOk7p4zONw_JxMKNRxG');
 const rows = document.querySelector('#rows'), message = document.querySelector('#message'), status = document.querySelector('#status'), total = document.querySelector('#total'), refresh = document.querySelector('#refresh');
 let generation = 0;
-async function load(){
- const current = ++generation;
- refresh.disabled = true;
- message.textContent = 'Memuat data…';
- try {
-  const {data,error} = await client.from('lakamistank').select('bur,colly,new').order('bur');
-  if(current !== generation) return;
-  if(error) throw error;
+let activeNew = false;
+let cachedData = [];
+const tabs = [document.querySelector('#tab-false'), document.querySelector('#tab-true')];
+function render(){
+ const filtered = cachedData.filter(item => item.new === activeNew);
   rows.replaceChildren();
-  for(const item of data){
+  for(const item of filtered){
    const tr = document.createElement('article'); tr.className='data-card';
    if(item.new === false){
     const badge=document.createElement('span'); badge.className='new-badge'; badge.textContent='NEW'; tr.append(badge);
@@ -67,8 +65,27 @@ async function load(){
    }
    rows.append(tr);
   }
-  total.textContent=String(data.length);
-  message.textContent=data.length ? '' : 'Tidak ada data yang dapat ditampilkan.';
+  total.textContent=String(filtered.length);
+  message.textContent=filtered.length ? '' : 'Tidak ada data pada tab ini.';
+}
+tabs.forEach((tab, i) => {
+ tab.addEventListener('click', () => {
+  activeNew = i === 1;
+  tabs.forEach((t, j) => t.setAttribute('aria-selected', String(i === j)));
+  rows.setAttribute('aria-labelledby', tab.id);
+  render();
+ });
+});
+async function load(){
+ const current = ++generation;
+ refresh.disabled = true;
+ message.textContent = 'Memuat data…';
+ try {
+  const {data,error} = await client.from('lakamistank').select('bur,colly,new').order('bur');
+  if(current !== generation) return;
+  if(error) throw error;
+  cachedData = data;
+  render();
  } catch(error){
   if(current === generation){message.textContent='Gagal memuat data: '+error.message;total.textContent='—';rows.replaceChildren();}
  } finally {if(current === generation) refresh.disabled=false;}
