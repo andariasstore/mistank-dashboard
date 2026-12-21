@@ -65,8 +65,10 @@ let audioContext;
 let soundEnabled = localStorage.getItem('mistank-sound') === 'true';
 const soundToggle = document.querySelector('#sound-toggle');
 function updateSoundButton(){
- soundToggle.textContent = soundEnabled ? 'Matikan suara' : 'Aktifkan suara';
+ const ready = audioContext?.state === 'running';
+ soundToggle.textContent = !soundEnabled ? 'Aktifkan suara' : ready ? 'Matikan suara' : 'Pulihkan suara';
  soundToggle.setAttribute('aria-pressed', String(soundEnabled));
+ soundToggle.title = !soundEnabled ? 'Suara nonaktif' : ready ? 'Audio siap' : 'Ketuk untuk mengaktifkan audio';
 }
 async function unlockAudio(){
  if(!soundEnabled) return;
@@ -75,8 +77,8 @@ async function unlockAudio(){
   if(!AudioCtor) throw new Error('Audio tidak didukung');
   audioContext ||= new AudioCtor();
   if(audioContext.state !== 'running') await audioContext.resume();
-  soundToggle.title=audioContext.state==='running'?'Audio siap':'Ketuk untuk mengaktifkan audio';
- } catch(error){soundToggle.title='Ketuk untuk mengaktifkan audio';}
+  updateSoundButton();
+ } catch(error){updateSoundButton(); soundToggle.title='Audio belum siap';}
 }
 soundToggle.addEventListener('click', async () => {
  if(soundEnabled && audioContext?.state !== 'running'){
@@ -88,7 +90,6 @@ soundToggle.addEventListener('click', async () => {
  updateSoundButton();
  if(soundEnabled) await unlockAudio();
 });
-// Restore audio on a user gesture after reload or background suspension.
 document.addEventListener('pointerdown', event=>{
  if(event.target !== soundToggle && soundEnabled && audioContext?.state !== 'running') void unlockAudio();
 });
@@ -96,9 +97,8 @@ document.addEventListener('keydown', event=>{
  if(event.target !== soundToggle && soundEnabled && audioContext?.state !== 'running') void unlockAudio();
 });
 document.addEventListener('visibilitychange', ()=>{
- if(document.visibilityState==='visible' && soundEnabled && audioContext?.state !== 'running'){
-  soundToggle.title='Ketuk untuk mengaktifkan audio';
- }
+ updateSoundButton();
+ if(document.visibilityState==='visible' && soundEnabled && audioContext?.state !== 'running') void unlockAudio();
 });
 function playNewDataSound(){
  if(!soundEnabled || !audioContext || audioContext.state !== 'running') return;
