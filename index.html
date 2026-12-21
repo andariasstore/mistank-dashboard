@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mistank Dashboard</title>
+<style>
+*{box-sizing:border-box}html,body{height:100%;margin:0}body{font:15px system-ui,sans-serif;background:#f3f5f9;color:#172033}#app{height:100%;max-width:500px;margin:auto;display:flex;flex-direction:column;background:white;overflow:hidden}header,footer{padding:16px;border-bottom:1px solid #e2e8f0}header{display:flex;align-items:center;justify-content:space-between;gap:8px}h1{font-size:20px;margin:0}main{flex:1;overflow:auto;padding:16px}section{border:1px solid #e2e8f0;border-radius:12px;padding:16px;margin-bottom:16px}small,#status{color:#475569}#total{font-size:32px;font-weight:700}table{border-collapse:collapse;width:100%;text-align:left}th,td{padding:12px 8px;border-bottom:1px solid #e2e8f0;overflow-wrap:anywhere}th{background:#f1f5f9}button{background:#2563eb;color:white;border:0;border-radius:8px;padding:10px 14px;cursor:pointer}footer{border-top:1px solid #e2e8f0;border-bottom:0}#status{font-size:12px}#message{padding:12px 0;color:#475569}button:disabled{opacity:.5}
+</style>
+</head>
+<body>
+<div id="app">
+<header><h1>Mistank Dashboard</h1><span id="status" role="status">Menghubungkan…</span></header>
+<main>
+<section><small>Total data</small><div id="total">—</div></section>
+<section><h2>Data lakamistank</h2><table><thead><tr><th scope="col">BUR</th><th scope="col">COLLY</th></tr></thead><tbody id="rows"></tbody></table><div id="message" role="status">Memuat data…</div></section>
+</main>
+<footer><button id="refresh" type="button">Muat ulang</button></footer>
+</div>
+<script type="module">
+import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
+const client = createClient('https://gwifvnzbkqkdcithogwj.supabase.co','sb_publishable_czWvmOvvpVNWJOk7p4zONw_JxMKNRxG');
+const rows = document.querySelector('#rows'), message = document.querySelector('#message'), status = document.querySelector('#status'), total = document.querySelector('#total'), refresh = document.querySelector('#refresh');
+let generation = 0;
+async function load(){
+ const current = ++generation;
+ refresh.disabled = true;
+ message.textContent = 'Memuat data…';
+ try {
+  const {data,error} = await client.from('lakamistank').select('bur,colly').order('bur');
+  if(current !== generation) return;
+  if(error) throw error;
+  rows.replaceChildren();
+  for(const item of data){
+   const tr = document.createElement('tr');
+   for(const key of ['bur','colly']){const td=document.createElement('td');td.textContent=item[key] ?? '—';tr.append(td);}
+   rows.append(tr);
+  }
+  total.textContent=String(data.length);
+  message.textContent=data.length ? '' : 'Tidak ada data yang dapat ditampilkan.';
+ } catch(error){
+  if(current === generation){message.textContent='Gagal memuat data: '+error.message;total.textContent='—';rows.replaceChildren();}
+ } finally {if(current === generation) refresh.disabled=false;}
+}
+refresh.addEventListener('click',load);
+client.channel('lakamistank-dashboard').on('postgres_changes',{event:'*',schema:'public',table:'lakamistank'},()=>load()).subscribe(state=>{
+ status.textContent=state==='SUBSCRIBED'?'Realtime aktif':state==='CHANNEL_ERROR'||state==='TIMED_OUT'?'Realtime terputus':'Menghubungkan…';
+ if(state==='SUBSCRIBED') load();
+});
+load();
+</script>
+</body>
+</html>
