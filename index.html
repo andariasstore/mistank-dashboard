@@ -68,13 +68,36 @@ function updateSoundButton(){
  soundToggle.textContent = soundEnabled ? 'Matikan suara' : 'Aktifkan suara';
  soundToggle.setAttribute('aria-pressed', String(soundEnabled));
 }
+async function unlockAudio(){
+ if(!soundEnabled) return;
+ try {
+  const AudioCtor=window.AudioContext || window.webkitAudioContext;
+  if(!AudioCtor) throw new Error('Audio tidak didukung');
+  audioContext ||= new AudioCtor();
+  if(audioContext.state !== 'running') await audioContext.resume();
+  soundToggle.title=audioContext.state==='running'?'Audio siap':'Ketuk untuk mengaktifkan audio';
+ } catch(error){soundToggle.title='Ketuk untuk mengaktifkan audio';}
+}
 soundToggle.addEventListener('click', async () => {
+ if(soundEnabled && audioContext?.state !== 'running'){
+  await unlockAudio();
+  return;
+ }
  soundEnabled = !soundEnabled;
  localStorage.setItem('mistank-sound', String(soundEnabled));
  updateSoundButton();
- if(soundEnabled){
-  try { audioContext ||= new AudioContext(); await audioContext.resume(); }
-  catch(error){ soundEnabled=false; localStorage.setItem('mistank-sound','false'); updateSoundButton(); }
+ if(soundEnabled) await unlockAudio();
+});
+// Restore audio on a user gesture after reload or background suspension.
+document.addEventListener('pointerdown', event=>{
+ if(event.target !== soundToggle && soundEnabled && audioContext?.state !== 'running') void unlockAudio();
+});
+document.addEventListener('keydown', event=>{
+ if(event.target !== soundToggle && soundEnabled && audioContext?.state !== 'running') void unlockAudio();
+});
+document.addEventListener('visibilitychange', ()=>{
+ if(document.visibilityState==='visible' && soundEnabled && audioContext?.state !== 'running'){
+  soundToggle.title='Ketuk untuk mengaktifkan audio';
  }
 });
 function playNewDataSound(){
