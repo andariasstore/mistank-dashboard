@@ -64,44 +64,55 @@ const rows = document.querySelector('#rows'), message = document.querySelector('
 let audioContext;
 let soundEnabled = localStorage.getItem('mistank-sound') === 'true';
 const soundToggle = document.querySelector('#sound-toggle');
+const recoverSound = document.createElement('button');
+recoverSound.type = 'button';
+recoverSound.id = 'recover-sound';
+recoverSound.textContent = 'Pulihkan suara';
+soundToggle.after(recoverSound);
 function updateSoundButton(){
+ const ready = audioContext?.state === 'running';
  soundToggle.textContent = soundEnabled ? 'Matikan suara' : 'Aktifkan suara';
  soundToggle.setAttribute('aria-pressed', String(soundEnabled));
+ soundToggle.title = !soundEnabled ? 'Suara nonaktif' : ready ? 'Audio siap' : 'Ketuk untuk mengaktifkan audio';
+ recoverSound.hidden = !soundEnabled || ready;
 }
 async function unlockAudio(){
  if(!soundEnabled) return;
  try {
   const AudioCtor=window.AudioContext || window.webkitAudioContext;
   if(!AudioCtor) throw new Error('Audio tidak didukung');
-  audioContext ||= new AudioCtor();
+  if(!audioContext){
+   audioContext = new AudioCtor();
+   audioContext.addEventListener('statechange', updateSoundButton);
+  }
   if(audioContext.state !== 'running') await audioContext.resume();
-  soundToggle.title=audioContext.state==='running'?'Audio siap':'Ketuk untuk mengaktifkan audio';
- } catch(error){soundToggle.title='Ketuk untuk mengaktifkan audio';}
+  updateSoundButton();
+ } catch(error){updateSoundButton(); soundToggle.title='Audio belum siap';}
 }
 soundToggle.addEventListener('click', async () => {
- if(soundEnabled && audioContext?.state !== 'running'){
-  await unlockAudio();
-  return;
- }
  soundEnabled = !soundEnabled;
  localStorage.setItem('mistank-sound', String(soundEnabled));
  updateSoundButton();
  if(soundEnabled) await unlockAudio();
 });
-// Restore audio on a user gesture after reload or background suspension.
+recoverSound.addEventListener('click', () => { void unlockAudio(); });
 document.addEventListener('pointerdown', event=>{
- if(event.target !== soundToggle && soundEnabled && audioContext?.state !== 'running') void unlockAudio();
+ if(event.target !== soundToggle && event.target !== recoverSound && soundEnabled && audioContext?.state !== 'running') void unlockAudio();
 });
 document.addEventListener('keydown', event=>{
- if(event.target !== soundToggle && soundEnabled && audioContext?.state !== 'running') void unlockAudio();
+ if(event.target !== soundToggle && event.target !== recoverSound && soundEnabled && audioContext?.state !== 'running') void unlockAudio();
 });
 document.addEventListener('visibilitychange', ()=>{
- if(document.visibilityState==='visible' && soundEnabled && audioContext?.state !== 'running'){
-  soundToggle.title='Ketuk untuk mengaktifkan audio';
- }
+ updateSoundButton();
+ if(document.visibilityState==='visible' && soundEnabled && audioContext?.state !== 'running') void unlockAudio();
 });
-function playNewDataSound(){
- if(!soundEnabled || !audioContext || audioContext.state !== 'running') return;
+async function playNewDataSound(){
+ if(!soundEnabled) return;
+ if(!audioContext || audioContext.state !== 'running') await unlockAudio();
+ if(!audioContext || audioContext.state !== 'running'){
+  updateSoundButton();
+  return;
+ }
  const oscillator=audioContext.createOscillator(), gain=audioContext.createGain();
  oscillator.type='sine'; oscillator.frequency.value=740;
  gain.gain.setValueAtTime(0.08,audioContext.currentTime);
