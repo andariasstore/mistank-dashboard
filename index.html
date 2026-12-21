@@ -23,6 +23,8 @@
 <div id="pwa-controls" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px">
 <button id="install-pwa" hidden>Instal aplikasi</button>
 <span id="network-status" role="status"></span>
+<button id="push-toggle" type="button" aria-pressed="false">Aktifkan notifikasi</button>
+<span id="push-status" role="status"></span>
 <button id="sound-toggle" type="button" aria-pressed="false">Aktifkan suara</button>
 </div>
 <section><small>Total data</small><div id="total">—</div></section>
@@ -85,6 +87,63 @@ function playNewDataSound(){
  oscillator.start(); oscillator.stop(audioContext.currentTime+0.2);
 }
 updateSoundButton();
+const pushToggle=document.querySelector('#push-toggle'), pushStatus=document.querySelector('#push-status');
+const pushUrl='https://gwifvnzbkqkdcithogwj.supabase.co/functions/v1/push-subscription';
+const pushApiKey='sb_publishable_czWvmOvvpVNWJOk7p4zONw_JxMKNRxG';
+let pushRegistration;
+async function pushRequest(method,body){
+ const response=await fetch(pushUrl,{method,headers:{'apikey':pushApiKey,'Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{})});
+ const result=await response.json();
+ if(!response.ok) throw new Error(result.error || 'Permintaan notifikasi gagal');
+ return result;
+}
+function deviceToken(){
+ let token=localStorage.getItem('mistank-push-device');
+ if(!token){token=Array.from(crypto.getRandomValues(new Uint8Array(32)),b=>b.toString(16).padStart(2,'0')).join('');localStorage.setItem('mistank-push-device',token);}
+ return token;
+}
+function updatePushButton(active){
+ pushToggle.textContent=active?'Matikan notifikasi':'Aktifkan notifikasi';
+ pushToggle.setAttribute('aria-pressed',String(active));
+}
+async function initPush(){
+ if(!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)){
+  pushToggle.disabled=true;pushStatus.textContent='Web Push tidak didukung';return;
+ }
+ try {
+  pushRegistration=await navigator.serviceWorker.ready;
+  const sub=await pushRegistration.pushManager.getSubscription();
+  updatePushButton(Boolean(sub && localStorage.getItem('mistank-push-enabled')==='true'));
+  pushStatus.textContent=Notification.permission==='denied'?'Izin notifikasi ditolak':'Izin: '+Notification.permission;
+  if(Notification.permission==='denied') pushToggle.disabled=true;
+ } catch(error){pushStatus.textContent=error.message;}
+}
+pushToggle.addEventListener('click',async()=>{
+ pushToggle.disabled=true;
+ try{
+  if(!pushRegistration) throw new Error('Service Worker belum siap');
+  let sub=await pushRegistration.pushManager.getSubscription();
+  if(pushToggle.getAttribute('aria-pressed')==='true' && sub){
+   await pushRequest('DELETE',{subscription:sub.toJSON(),deviceToken:deviceToken()});
+   await sub.unsubscribe();
+   localStorage.removeItem('mistank-push-enabled');updatePushButton(false);
+   pushStatus.textContent='Notifikasi nonaktif';
+  }else{
+   const permission=await Notification.requestPermission();
+   if(permission!=='granted') throw new Error('Izin notifikasi tidak diberikan');
+   const {publicKey}=await pushRequest('GET');
+   if(!publicKey) throw new Error('VAPID backend belum dikonfigurasi');
+   const base64=publicKey.replace(/-/g,'+').replace(/_/g,'/');
+   const key=Uint8Array.from(atob(base64.padEnd(Math.ceil(base64.length/4)*4,'=')),c=>c.charCodeAt(0));
+   if(!sub) sub=await pushRegistration.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:key});
+   await pushRequest('POST',{subscription:sub.toJSON(),deviceToken:deviceToken()});
+   localStorage.setItem('mistank-push-enabled','true');updatePushButton(true);
+   pushStatus.textContent='Notifikasi aktif';
+  }
+ }catch(error){pushStatus.textContent=error.message;}
+ finally{pushToggle.disabled=Notification.permission==='denied';}
+});
+initPush();
 let generation = 0;
 let activeNew = false;
 let cachedData = [];
