@@ -100,8 +100,13 @@ document.addEventListener('visibilitychange', ()=>{
  updateSoundButton();
  if(document.visibilityState==='visible' && soundEnabled && audioContext?.state !== 'running') void unlockAudio();
 });
-function playNewDataSound(){
- if(!soundEnabled || !audioContext || audioContext.state !== 'running') return;
+async function playNewDataSound(){
+ if(!soundEnabled) return;
+ if(!audioContext || audioContext.state !== 'running') await unlockAudio();
+ if(!audioContext || audioContext.state !== 'running'){
+  updateSoundButton();
+  return;
+ }
  const oscillator=audioContext.createOscillator(), gain=audioContext.createGain();
  oscillator.type='sine'; oscillator.frequency.value=740;
  gain.gain.setValueAtTime(0.08,audioContext.currentTime);
