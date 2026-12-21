@@ -6,6 +6,7 @@
 <title>Mistank Dashboard</title>
 <style>
 *{box-sizing:border-box}html,body{height:100%;margin:0}body{font:15px system-ui,sans-serif;background:#f3f5f9;color:#172033}#app{height:100%;max-width:500px;margin:auto;display:flex;flex-direction:column;background:white;overflow:hidden}header,footer{padding:16px;border-bottom:1px solid #e2e8f0}header{display:flex;align-items:center;justify-content:space-between;gap:8px}h1{font-size:20px;margin:0}main{flex:1;overflow:auto;padding:16px}section{border:1px solid #e2e8f0;border-radius:12px;padding:16px;margin-bottom:16px}small,#status{color:#475569}#total{font-size:32px;font-weight:700}table{border-collapse:collapse;width:100%;text-align:left}th,td{padding:12px 8px;border-bottom:1px solid #e2e8f0;overflow-wrap:anywhere}th{background:#f1f5f9}button{background:#2563eb;color:white;border:0;border-radius:8px;padding:10px 14px;cursor:pointer}footer{border-top:1px solid #e2e8f0;border-bottom:0}#status{font-size:12px}#message{padding:12px 0;color:#475569}button:disabled{opacity:.5}
+.cell-content{display:flex;align-items:center;justify-content:space-between;gap:6px}.copy-cell{flex-shrink:0;padding:5px 8px;font-size:12px;background:#e2e8f0;color:#172033}
 </style>
 </head>
 <body>
@@ -33,7 +34,22 @@ async function load(){
   rows.replaceChildren();
   for(const item of data){
    const tr = document.createElement('tr');
-   for(const key of ['bur','colly']){const td=document.createElement('td');td.textContent=item[key] ?? '—';tr.append(td);}
+   for(const key of ['bur','colly']){
+    const td=document.createElement('td'), cell=document.createElement('div'), value=document.createElement('span');
+    cell.className='cell-content'; value.textContent=item[key] ?? '—'; cell.append(value);
+    if(item[key] != null && String(item[key]) !== ''){
+     const copy=document.createElement('button');
+     copy.type='button';copy.className='copy-cell';copy.textContent='Copy';
+     copy.setAttribute('aria-label','Copy '+key);
+     copy.addEventListener('click',async()=>{
+      try { await navigator.clipboard.writeText(String(item[key])); copy.textContent='Tersalin'; }
+      catch { copy.textContent='Gagal'; }
+      setTimeout(()=>{copy.textContent='Copy';},1500);
+     });
+     cell.append(copy);
+    }
+    td.append(cell);tr.append(td);
+   }
    rows.append(tr);
   }
   total.textContent=String(data.length);
