@@ -8,7 +8,7 @@ Deno.serve(async req=>{
  if(!secret || req.headers.get("x-push-webhook-secret")!==secret) return reply({error:"Unauthorized"},401);
  try {
   const event=await req.json();
-  if(event.type!=="INSERT" || event.schema!=="public" || event.table!=="lakamistank" || typeof event.record?.bur!=="string") return reply({ignored:true});
+  if(event.type!=="UPDATE" || event.schema!=="public" || event.table!=="lakamistank" || typeof event.record?.bur!=="string" || !event.old_record || !("colly" in event.old_record) || !("colly" in event.record) || ![null,""].includes(event.old_record.colly) || event.record.colly===null || event.record.colly==="") return reply({ignored:true});
   const bur=event.record.bur;
   webpush.setVapidDetails(Deno.env.get("VAPID_SUBJECT")!,Deno.env.get("VAPID_PUBLIC_KEY")!,Deno.env.get("VAPID_PRIVATE_KEY")!);
   const {data:subs,error}=await db.from("mistank_push_subscriptions").select("id,endpoint,p256dh,auth").eq("is_active",true);
