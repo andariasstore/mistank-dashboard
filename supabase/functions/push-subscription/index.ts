@@ -1,16 +1,19 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
-const cors = {"Access-Control-Allow-Origin":"*", "Access-Control-Allow-Headers":"authorization, apikey, content-type", "Access-Control-Allow-Methods":"POST, DELETE, OPTIONS"};
+const cors = {"Access-Control-Allow-Origin":"*", "Access-Control-Allow-Headers":"authorization, apikey, content-type", "Access-Control-Allow-Methods":"GET, POST, DELETE, OPTIONS"};
 const reply = (body: unknown, status=200) => new Response(JSON.stringify(body), {status, headers:{...cors,"Content-Type":"application/json"}});
 const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
 async function hash(s:string) { return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(s)))).map(x=>x.toString(16).padStart(2,"0")).join(""); }
 Deno.serve(async req=>{
  if(req.method==="OPTIONS") return new Response(null,{headers:cors});
+ if(req.method==="GET") return reply({publicKey:Deno.env.get("VAPID_PUBLIC_KEY") || null});
  if(!["POST","DELETE"].includes(req.method)) return reply({error:"Method not allowed"},405);
  try {
   const {subscription, deviceToken}=await req.json();
   if(typeof deviceToken!=="string" || !/^[a-f0-9]{64}$/.test(deviceToken)) return reply({error:"Invalid device token"},400);
   const endpoint=subscription?.endpoint;
-  if(typeof endpoint!=="string" || endpoint.length>2048 || !endpoint.startsWith("https://")) return reply({error:"Invalid endpoint"},400);
+  if(typeof endpoint!=="string" || endpoint.length>2048) return reply({error:"Invalid endpoint"},400);
+  const url=new URL(endpoint);
+  if(url.protocol!=="https:" || url.username || url.password || url.port || !["fcm.googleapis.com","updates.push.services.mozilla.com","web.push.apple.com","notify.windows.com"].some(host=>url.hostname===host || url.hostname.endsWith("."+host))) return reply({error:"Unsupported push service"},400);
   const tokenHash=await hash(deviceToken);
   if(req.method==="DELETE"){
    const {error}=await db.from("mistank_push_subscriptions").update({is_active:false,updated_at:new Date().toISOString()}).eq("endpoint",endpoint).eq("device_token_hash",tokenHash);
