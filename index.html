@@ -44,8 +44,17 @@ async function load(){
      copy.type='button';copy.className='copy-cell';copy.textContent='Copy';
      copy.setAttribute('aria-label','Copy '+key);
      copy.addEventListener('click',async()=>{
-      try { await navigator.clipboard.writeText(String(item[key])); copy.textContent='Tersalin'; }
-      catch { copy.textContent='Gagal'; }
+      try {
+       await navigator.clipboard.writeText(String(item[key]));
+       copy.textContent='Tersalin';
+       if(key === 'colly'){
+        const {data: updated, error} = await client.from('lakamistank').update({new:true}).eq('bur',item.bur).select('bur');
+        if(error || !updated?.length) throw new Error(error?.message || 'Baris tidak ditemukan atau update tidak diizinkan');
+       }
+      } catch(error) {
+       copy.textContent='Gagal';
+       message.textContent='Gagal menyalin atau memperbarui data: '+error.message;
+      }
       setTimeout(()=>{copy.textContent='Copy';},1500);
      });
      cell.append(copy);
