@@ -4,6 +4,10 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Mistank Dashboard</title>
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="icon" href="./icons/icon.svg" type="image/svg+xml">
+<meta name="theme-color" content="#2563eb">
+<meta name="apple-mobile-web-app-capable" content="yes">
 <style>
 *{box-sizing:border-box}html,body{height:100%;margin:0}body{font:15px system-ui,sans-serif;background:#f3f5f9;color:#172033}#app{height:100%;max-width:500px;margin:auto;display:flex;flex-direction:column;background:white;overflow:hidden}header,footer{padding:16px;border-bottom:1px solid #e2e8f0}header{display:flex;align-items:center;justify-content:space-between;gap:8px}h1{font-size:20px;margin:0}main{flex:1;min-height:0;overflow:auto;padding:16px}section{border:1px solid #e2e8f0;border-radius:12px;padding:16px;margin-bottom:16px}small,#status{color:#475569}#total{font-size:32px;font-weight:700}table{border-collapse:collapse;width:100%;text-align:left}th,td{padding:12px 8px;border-bottom:1px solid #e2e8f0;overflow-wrap:anywhere}th{background:#f1f5f9}button{background:#2563eb;color:white;border:0;border-radius:8px;padding:10px 14px;cursor:pointer}footer{border-top:1px solid #e2e8f0;border-bottom:0}#status{font-size:12px}#message{padding:12px 0;color:#475569}button:disabled{opacity:.5}
 .cell-content{display:flex;align-items:center;justify-content:space-between;gap:6px}.copy-cell{flex-shrink:0;padding:5px 8px;font-size:12px;background:#e2e8f0;color:#172033}
@@ -16,11 +20,40 @@
 <div id="app">
 <header><h1>Mistank Dashboard</h1><span id="status" role="status">Menghubungkan…</span><button id="refresh" type="button">Muat ulang</button></header>
 <main>
+<div id="pwa-controls" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px">
+<button id="install-pwa" hidden>Instal aplikasi</button>
+<span id="network-status" role="status"></span>
+</div>
 <section><small>Total data</small><div id="total">—</div></section>
 <section><h2>Data lakamistank</h2><div id="rows" role="tabpanel" aria-labelledby="tab-false"></div><div id="message" role="status">Memuat data…</div></section>
 </main>
 <footer class="bottom-action"><div class="tabs" role="tablist" aria-label="Filter new"><button type="button" role="tab" id="tab-false" aria-selected="true" aria-controls="rows">Baru</button><button type="button" role="tab" id="tab-true" aria-selected="false" aria-controls="rows">Sudah disalin</button></div></footer>
 </div>
+<script>
+let installPrompt;
+window.addEventListener('beforeinstallprompt', event => {
+ event.preventDefault(); installPrompt = event;
+ document.querySelector('#install-pwa').hidden = false;
+});
+document.querySelector('#install-pwa').addEventListener('click', async () => {
+ if (!installPrompt) return;
+ await installPrompt.prompt();
+ installPrompt = null;
+ document.querySelector('#install-pwa').hidden = true;
+});
+window.addEventListener('appinstalled', () => {
+ installPrompt = null; document.querySelector('#install-pwa').hidden = true;
+});
+function updateNetwork() {
+ document.querySelector('#network-status').textContent = navigator.onLine ? 'Online' : 'Offline';
+}
+window.addEventListener('online', updateNetwork);
+window.addEventListener('offline', updateNetwork);
+updateNetwork();
+if ('serviceWorker' in navigator) {
+ navigator.serviceWorker.register('./sw.js').catch(error => console.error('Service Worker:', error));
+}
+</script>
 <script type="module">
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
 const client = createClient('https://gwifvnzbkqkdcithogwj.supabase.co','sb_publishable_czWvmOvvpVNWJOk7p4zONw_JxMKNRxG');
