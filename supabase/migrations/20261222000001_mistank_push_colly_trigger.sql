@@ -6,7 +6,7 @@ CREATE OR REPLACE FUNCTION mistank_internal.notify_colly_update()
  LANGUAGE plpgsql
  SECURITY DEFINER
  SET search_path TO ''
-AS $function$
+AS $function$;
 declare webhook_secret text;
 begin
   if old.colly is not null and old.colly::text <> '' then return new; end if;
