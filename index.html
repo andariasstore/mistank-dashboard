@@ -23,6 +23,7 @@
 <div id="pwa-controls" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px">
 <button id="install-pwa" hidden>Instal aplikasi</button>
 <span id="network-status" role="status"></span>
+<button id="sound-toggle" type="button" aria-pressed="false">Aktifkan suara</button>
 </div>
 <section><small>Total data</small><div id="total">—</div></section>
 <section><h2>Data lakamistank</h2><div id="rows" role="tabpanel" aria-labelledby="tab-false"></div><div id="message" role="status">Memuat data…</div></section>
@@ -58,6 +59,32 @@ if ('serviceWorker' in navigator) {
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
 const client = createClient('https://gwifvnzbkqkdcithogwj.supabase.co','sb_publishable_czWvmOvvpVNWJOk7p4zONw_JxMKNRxG');
 const rows = document.querySelector('#rows'), message = document.querySelector('#message'), status = document.querySelector('#status'), total = document.querySelector('#total'), refresh = document.querySelector('#refresh');
+let audioContext;
+let soundEnabled = localStorage.getItem('mistank-sound') === 'true';
+const soundToggle = document.querySelector('#sound-toggle');
+function updateSoundButton(){
+ soundToggle.textContent = soundEnabled ? 'Matikan suara' : 'Aktifkan suara';
+ soundToggle.setAttribute('aria-pressed', String(soundEnabled));
+}
+soundToggle.addEventListener('click', async () => {
+ soundEnabled = !soundEnabled;
+ localStorage.setItem('mistank-sound', String(soundEnabled));
+ updateSoundButton();
+ if(soundEnabled){
+  try { audioContext ||= new AudioContext(); await audioContext.resume(); }
+  catch(error){ soundEnabled=false; localStorage.setItem('mistank-sound','false'); updateSoundButton(); }
+ }
+});
+function playNewDataSound(){
+ if(!soundEnabled || !audioContext || audioContext.state !== 'running') return;
+ const oscillator=audioContext.createOscillator(), gain=audioContext.createGain();
+ oscillator.type='sine'; oscillator.frequency.value=740;
+ gain.gain.setValueAtTime(0.08,audioContext.currentTime);
+ gain.gain.exponentialRampToValueAtTime(0.001,audioContext.currentTime+0.2);
+ oscillator.connect(gain); gain.connect(audioContext.destination);
+ oscillator.start(); oscillator.stop(audioContext.currentTime+0.2);
+}
+updateSoundButton();
 let generation = 0;
 let activeNew = false;
 let cachedData = [];
@@ -124,7 +151,10 @@ async function load(){
  } finally {if(current === generation) refresh.disabled=false;}
 }
 refresh.addEventListener('click',load);
-client.channel('lakamistank-dashboard').on('postgres_changes',{event:'*',schema:'public',table:'lakamistank'},()=>load()).subscribe(state=>{
+client.channel('lakamistank-dashboard').on('postgres_changes',{event:'*',schema:'public',table:'lakamistank'},event=>{
+ if(event.eventType === 'INSERT') playNewDataSound();
+ load();
+}).subscribe(state=>{
  status.textContent=state==='SUBSCRIBED'?'Realtime aktif':state==='CHANNEL_ERROR'||state==='TIMED_OUT'?'Realtime terputus':'Menghubungkan…';
  if(state==='SUBSCRIBED') load();
 });
