@@ -191,17 +191,31 @@ let pending = false;
 let baselineReady = false;
 let resetBaseline = true;
 let realtimeActive = false;
+// Event-order state is separate from the authoritative paginated cache.
+let eventColly = new Map();
 function collyFilled(value){ return value !== null && value !== undefined && value !== ''; }
 function invalidateBaseline(){
  resetBaseline = true;
  baselineReady = false;
+ eventColly.clear();
 }
 function handleCollyChange(event){
  const row = event.new ?? {}, old = event.old ?? {};
- // A changed or unavailable identity cannot safely be matched to the old cache.
- if(event.eventType !== 'UPDATE' || old.bur == null || row.bur == null || old.bur !== row.bur){
+ // UPDATE may omit old.bur under the default replica identity. Match only
+ // an existing key; an explicit identity change requires a fresh baseline.
+ if(event.eventType !== 'UPDATE' || row.bur == null ||
+    (old.bur != null && old.bur !== row.bur) ||
+    !Object.prototype.hasOwnProperty.call(row,'colly') ||
+    !eventColly.has(row.bur)){
   invalidateBaseline();
+ } else if(realtimeActive && baselineReady && !resetBaseline){
+  const previous = eventColly.get(row.bur);
+  eventColly.set(row.bur,row.colly);
+  if(!collyFilled(previous) && collyFilled(row.colly)){
+   void playNewDataSound();
+  }
  }
+ // Events never mutate cachedData; a complete current read owns the cache.
  void load();
 }
 const tabs = [document.querySelector('#tab-false'), document.querySelector('#tab-true')];
@@ -284,13 +298,9 @@ async function load(){
      cursor = next;
     }
     if(current !== revision) continue;
-    // Compare only complete, current snapshots. Never replay stale event payloads.
-    if(realtimeActive && baselineReady && !resetBaseline){
-     const previous = new Map(cachedData.map(row=>[row.bur,row.colly]));
-     if(data.some(row=>previous.has(row.bur) && !collyFilled(previous.get(row.bur)) && collyFilled(row.colly))){
-      void playNewDataSound();
-     }
-    }
+    // No event arrived during this read. Establish a new event baseline
+    // only from the complete snapshot; never replay stale payloads.
+    eventColly = realtimeActive ? new Map(data.map(row=>[row.bur,row.colly])) : new Map();
     cachedData = data;
     baselineReady = realtimeActive;
     resetBaseline = !realtimeActive;
