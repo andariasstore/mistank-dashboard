@@ -189,13 +189,10 @@ let cachedData = [];
 let collyByBur = new Map();
 let collyBaselineReady = false;
 let collyEpoch = 0;
-let pendingColly = new Map();
-const deletedColly = Symbol('deleted');
 function collyFilled(value){ return value !== null && value !== undefined && value !== ''; }
 async function seedCollyBaseline(){
  const epoch = ++collyEpoch;
  collyBaselineReady = false;
- pendingColly = new Map();
  try {
   const baseline = new Map();
   let cursor;
@@ -209,19 +206,16 @@ async function seedCollyBaseline(){
    if(error) throw error;
    if(!Array.isArray(data)) throw new Error('Respons baseline tidak valid');
    if(data.length === 0) break;
-   for(const row of data) if(row.bur != null) baseline.set(row.bur,row.colly);
+   for(const row of data) {
+    if(row.bur == null) throw new Error('Kunci baseline tidak valid');
+    baseline.set(row.bur,row.colly);
+   }
    const next = data[data.length-1].bur;
    if(next == null || next === cursor) throw new Error('Cursor baseline tidak valid');
    cursor = next;
   }
   if(epoch !== collyEpoch) return;
-  // Replay changes received during pagination, including deletion tombstones.
-  for(const [bur,value] of pendingColly) {
-   if(value === deletedColly) baseline.delete(bur);
-   else baseline.set(bur,value);
-  }
   collyByBur = baseline;
-  pendingColly.clear();
   collyBaselineReady = true;
  } catch(error){
   if(epoch === collyEpoch) {collyByBur.clear(); collyBaselineReady=false; console.error('Sinkronisasi colly:',error);}
@@ -230,18 +224,23 @@ async function seedCollyBaseline(){
 function handleCollyChange(event){
  const row = event.new ?? {};
  const old = event.old ?? {};
+ // Invalidate an in-flight snapshot rather than replaying potentially older events.
+ if(!collyBaselineReady) {void seedCollyBaseline(); return;}
  if(event.eventType === 'DELETE') {
-  if(old.bur == null) {
-   // A delete without an identifiable key makes the current baseline unsafe.
-   void seedCollyBaseline();
-  } else {
-   collyByBur.delete(old.bur);
-   if(!collyBaselineReady) pendingColly.set(old.bur,deletedColly);
-  }
+  if(old.bur == null) void seedCollyBaseline();
+  else collyByBur.delete(old.bur);
   return;
  }
- if(row.bur == null || !Object.prototype.hasOwnProperty.call(row,'colly')) return;
- if(!collyBaselineReady) {pendingColly.set(row.bur,row.colly); return;}
+ if(row.bur == null || !Object.prototype.hasOwnProperty.call(row,'colly') ||
+    (event.eventType === 'UPDATE' && old.bur == null)) {
+  void seedCollyBaseline();
+  return;
+ }
+ if(event.eventType === 'UPDATE' && old.bur !== row.bur) {
+  collyByBur.delete(old.bur);
+  void seedCollyBaseline();
+  return;
+ }
  const known = collyByBur.has(row.bur);
  const previous = collyByBur.get(row.bur);
  collyByBur.set(row.bur,row.colly);
@@ -316,7 +315,7 @@ client.channel('lakamistank-dashboard').on('postgres_changes',{event:'*',schema:
 }).subscribe(state=>{
  status.textContent=state==='SUBSCRIBED'?'Realtime aktif':state==='CHANNEL_ERROR'||state==='TIMED_OUT'?'Realtime terputus':'Menghubungkan…';
  if(state==='SUBSCRIBED') {void seedCollyBaseline(); load();}
- else if(state==='CHANNEL_ERROR' || state==='TIMED_OUT' || state==='CLOSED') {++collyEpoch; collyBaselineReady=false; collyByBur.clear(); pendingColly.clear();}
+ else if(state==='CHANNEL_ERROR' || state==='TIMED_OUT' || state==='CLOSED') {++collyEpoch; collyBaselineReady=false; collyByBur.clear();}
 });
 load();
 </script>
