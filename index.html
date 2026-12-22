@@ -190,18 +190,33 @@ let collyByBur = new Map();
 let collyBaselineReady = false;
 let collyEpoch = 0;
 let pendingColly = new Map();
+const deletedColly = Symbol('deleted');
 function collyFilled(value){ return value !== null && value !== undefined && value !== ''; }
 async function seedCollyBaseline(){
  const epoch = ++collyEpoch;
  collyBaselineReady = false;
  pendingColly = new Map();
  try {
-  const {data,error} = await client.from('lakamistank').select('bur,colly');
+  const baseline = new Map();
+  let offset = 0;
+  const pageSize = 500;
+  while(true) {
+   const {data,error} = await client.from('lakamistank').select('bur,colly')
+    .order('bur',{ascending:true}).range(offset,offset+pageSize-1);
+   if(epoch !== collyEpoch) return;
+   if(error) throw error;
+   if(!Array.isArray(data)) throw new Error('Respons baseline tidak valid');
+   if(data.length === 0) break;
+   for(const row of data) if(row.bur != null) baseline.set(row.bur,row.colly);
+   offset += data.length;
+  }
   if(epoch !== collyEpoch) return;
-  if(error) throw error;
-  collyByBur = new Map(data.filter(row=>row.bur != null).map(row=>[row.bur,row.colly]));
-  // Events during synchronization are baseline only, never notifications.
-  for(const [bur,value] of pendingColly) collyByBur.set(bur,value);
+  // Replay changes received during pagination, including deletion tombstones.
+  for(const [bur,value] of pendingColly) {
+   if(value === deletedColly) baseline.delete(bur);
+   else baseline.set(bur,value);
+  }
+  collyByBur = baseline;
   pendingColly.clear();
   collyBaselineReady = true;
  } catch(error){
@@ -212,7 +227,13 @@ function handleCollyChange(event){
  const row = event.new ?? {};
  const old = event.old ?? {};
  if(event.eventType === 'DELETE') {
-  if(old.bur != null) {collyByBur.delete(old.bur); pendingColly.delete(old.bur);}
+  if(old.bur == null) {
+   // A delete without an identifiable key makes the current baseline unsafe.
+   void seedCollyBaseline();
+  } else {
+   collyByBur.delete(old.bur);
+   if(!collyBaselineReady) pendingColly.set(old.bur,deletedColly);
+  }
   return;
  }
  if(row.bur == null || !Object.prototype.hasOwnProperty.call(row,'colly')) return;
