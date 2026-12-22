@@ -298,9 +298,12 @@ async function load(){
      cursor = next;
     }
     if(current !== revision) continue;
-    // No event arrived during this read. Establish a new event baseline
-    // only from the complete snapshot; never replay stale payloads.
-    eventColly = realtimeActive ? new Map(data.map(row=>[row.bur,row.colly])) : new Map();
+    // Establish the event baseline only on initial sync or after invalidation.
+    // A refresh must not overwrite event-order state with a newer snapshot
+    // while older Realtime events may still be in transit.
+    if(realtimeActive && (!baselineReady || resetBaseline)){
+     eventColly = new Map(data.map(row=>[row.bur,row.colly]));
+    }
     cachedData = data;
     baselineReady = realtimeActive;
     resetBaseline = !realtimeActive;
