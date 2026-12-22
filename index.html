@@ -76,6 +76,7 @@ function updateSoundButton(){
  soundToggle.title = !soundEnabled ? 'Suara nonaktif' : ready ? 'Audio siap' : 'Ketuk untuk mengaktifkan audio';
  recoverSound.hidden = !soundEnabled || ready;
 }
+let audioUnlocking;
 async function unlockAudio(){
  if(!soundEnabled) return;
  try {
@@ -85,7 +86,10 @@ async function unlockAudio(){
    audioContext = new AudioCtor();
    audioContext.addEventListener('statechange', updateSoundButton);
   }
-  if(audioContext.state !== 'running') await audioContext.resume();
+  if(audioContext.state !== 'running') {
+   if(!audioUnlocking) audioUnlocking = audioContext.resume().finally(()=>{ audioUnlocking = null; updateSoundButton(); });
+   await audioUnlocking;
+  }
   updateSoundButton();
  } catch(error){updateSoundButton(); soundToggle.title='Audio belum siap';}
 }
@@ -108,8 +112,7 @@ document.addEventListener('visibilitychange', ()=>{
 });
 async function playNewDataSound(){
  if(!soundEnabled) return;
- if(!audioContext || audioContext.state !== 'running') await unlockAudio();
- if(!audioContext || audioContext.state !== 'running'){
+ if(document.visibilityState !== 'visible' || !audioContext || audioContext.state !== 'running'){
   updateSoundButton();
   return;
  }
@@ -118,6 +121,7 @@ async function playNewDataSound(){
  gain.gain.setValueAtTime(0.08,audioContext.currentTime);
  gain.gain.exponentialRampToValueAtTime(0.001,audioContext.currentTime+0.2);
  oscillator.connect(gain); gain.connect(audioContext.destination);
+ oscillator.onended=()=>{oscillator.disconnect(); gain.disconnect();};
  oscillator.start(); oscillator.stop(audioContext.currentTime+0.2);
 }
 updateSoundButton();
@@ -178,9 +182,42 @@ pushToggle.addEventListener('click',async()=>{
  finally{pushToggle.disabled=Notification.permission==='denied';}
 });
 initPush();
-let generation = 0;
 let activeNew = false;
 let cachedData = [];
+// Only authoritative reads update the cache; Realtime events invalidate it.
+let revision = 0;
+let loading = false;
+let pending = false;
+let baselineReady = false;
+let resetBaseline = true;
+let realtimeActive = false;
+// Event-order state is separate from the authoritative paginated cache.
+let eventColly = new Map();
+function collyFilled(value){ return value !== null && value !== undefined && value !== ''; }
+function invalidateBaseline(){
+ resetBaseline = true;
+ baselineReady = false;
+ eventColly.clear();
+}
+function handleCollyChange(event){
+ const row = event.new ?? {}, old = event.old ?? {};
+ // UPDATE may omit old.bur under the default replica identity. Match only
+ // an existing key; an explicit identity change requires a fresh baseline.
+ if(event.eventType !== 'UPDATE' || row.bur == null ||
+    (old.bur != null && old.bur !== row.bur) ||
+    !Object.prototype.hasOwnProperty.call(row,'colly') ||
+    !eventColly.has(row.bur)){
+  invalidateBaseline();
+ } else if(realtimeActive && baselineReady && !resetBaseline){
+  const previous = eventColly.get(row.bur);
+  eventColly.set(row.bur,row.colly);
+  if(!collyFilled(previous) && collyFilled(row.colly)){
+   void playNewDataSound();
+  }
+ }
+ // Events never mutate cachedData; a complete current read owns the cache.
+ void load();
+}
 const tabs = [document.querySelector('#tab-false'), document.querySelector('#tab-true')];
 function render(){
  const filtered = cachedData.filter(item => item.new === activeNew);
@@ -230,32 +267,66 @@ tabs.forEach((tab, i) => {
  });
 });
 async function load(){
- const current = ++generation;
+ ++revision;
+ pending = true;
+ if(loading) return;
+ loading = true;
  refresh.disabled = true;
  message.textContent = 'Memuat data…';
  try {
-  const {data,error} = await client.from('lakamistank').select('bur,colly,new').order('bur');
-  if(current !== generation) return;
-  if(error) throw error;
-  cachedData = data;
-  render();
- } catch(error){
-  if(current === generation){message.textContent='Gagal memuat data: '+error.message;total.textContent='—';rows.replaceChildren();}
- } finally {if(current === generation) refresh.disabled=false;}
+  while(pending){
+   pending = false;
+   const current = revision;
+   try {
+    const data = [];
+    let cursor;
+    const pageSize = 500;
+    while(true){
+     let query = client.from('lakamistank').select('bur,colly,new').order('bur',{ascending:true}).limit(pageSize);
+     if(cursor !== undefined) query = query.gt('bur',cursor);
+     const result = await query;
+     if(current !== revision) break;
+     if(result.error) throw result.error;
+     if(!Array.isArray(result.data)) throw new Error('Respons data tidak valid');
+     if(result.data.length === 0) break;
+     for(const row of result.data){
+      if(row.bur == null) throw new Error('Kunci data tidak valid');
+      data.push(row);
+     }
+     const next = result.data[result.data.length-1].bur;
+     if(next == null || next === cursor) throw new Error('Cursor data tidak valid');
+     cursor = next;
+    }
+    if(current !== revision) continue;
+    // Establish the event baseline only on initial sync or after invalidation.
+    // A refresh must not overwrite event-order state with a newer snapshot
+    // while older Realtime events may still be in transit.
+    if(realtimeActive && (!baselineReady || resetBaseline)){
+     eventColly = new Map(data.map(row=>[row.bur,row.colly]));
+    }
+    cachedData = data;
+    baselineReady = realtimeActive;
+    resetBaseline = !realtimeActive;
+    render();
+   } catch(error){
+    if(current === revision){
+     invalidateBaseline();
+     message.textContent='Gagal memuat data: '+error.message;
+    }
+   }
+  }
+ } finally {
+  loading = false;
+  refresh.disabled = false;
+ }
 }
 refresh.addEventListener('click',load);
 client.channel('lakamistank-dashboard').on('postgres_changes',{event:'*',schema:'public',table:'lakamistank'},event=>{
- if(event.eventType === 'UPDATE' &&
-    Object.prototype.hasOwnProperty.call(event.old ?? {}, 'colly') &&
-    Object.prototype.hasOwnProperty.call(event.new ?? {}, 'colly') &&
-    (event.old.colly === null || event.old.colly === '') &&
-    event.new.colly !== null && event.new.colly !== '') {
-  playNewDataSound();
- }
- load();
+ handleCollyChange(event);
 }).subscribe(state=>{
  status.textContent=state==='SUBSCRIBED'?'Realtime aktif':state==='CHANNEL_ERROR'||state==='TIMED_OUT'?'Realtime terputus':'Menghubungkan…';
- if(state==='SUBSCRIBED') load();
+ if(state==='SUBSCRIBED') {realtimeActive=true; invalidateBaseline(); void load();}
+ else if(state==='CHANNEL_ERROR' || state==='TIMED_OUT' || state==='CLOSED') {realtimeActive=false; invalidateBaseline(); ++revision; pending=false;}
 });
 load();
 </script>
