@@ -76,6 +76,7 @@ function updateSoundButton(){
  soundToggle.title = !soundEnabled ? 'Suara nonaktif' : ready ? 'Audio siap' : 'Ketuk untuk mengaktifkan audio';
  recoverSound.hidden = !soundEnabled || ready;
 }
+let audioUnlocking;
 async function unlockAudio(){
  if(!soundEnabled) return;
  try {
@@ -85,7 +86,10 @@ async function unlockAudio(){
    audioContext = new AudioCtor();
    audioContext.addEventListener('statechange', updateSoundButton);
   }
-  if(audioContext.state !== 'running') await audioContext.resume();
+  if(audioContext.state !== 'running') {
+   if(!audioUnlocking) audioUnlocking = audioContext.resume().finally(()=>{ audioUnlocking = null; updateSoundButton(); });
+   await audioUnlocking;
+  }
   updateSoundButton();
  } catch(error){updateSoundButton(); soundToggle.title='Audio belum siap';}
 }
@@ -108,8 +112,7 @@ document.addEventListener('visibilitychange', ()=>{
 });
 async function playNewDataSound(){
  if(!soundEnabled) return;
- if(!audioContext || audioContext.state !== 'running') await unlockAudio();
- if(!audioContext || audioContext.state !== 'running'){
+ if(document.visibilityState !== 'visible' || !audioContext || audioContext.state !== 'running'){
   updateSoundButton();
   return;
  }
@@ -118,6 +121,7 @@ async function playNewDataSound(){
  gain.gain.setValueAtTime(0.08,audioContext.currentTime);
  gain.gain.exponentialRampToValueAtTime(0.001,audioContext.currentTime+0.2);
  oscillator.connect(gain); gain.connect(audioContext.destination);
+ oscillator.onended=()=>{oscillator.disconnect(); gain.disconnect();};
  oscillator.start(); oscillator.stop(audioContext.currentTime+0.2);
 }
 updateSoundButton();
@@ -181,6 +185,43 @@ initPush();
 let generation = 0;
 let activeNew = false;
 let cachedData = [];
+// Realtime transition state is independent of dashboard refreshes.
+let collyByBur = new Map();
+let collyBaselineReady = false;
+let collyEpoch = 0;
+let pendingColly = new Map();
+function collyFilled(value){ return value !== null && value !== undefined && value !== ''; }
+async function seedCollyBaseline(){
+ const epoch = ++collyEpoch;
+ collyBaselineReady = false;
+ pendingColly = new Map();
+ try {
+  const {data,error} = await client.from('lakamistank').select('bur,colly');
+  if(epoch !== collyEpoch) return;
+  if(error) throw error;
+  collyByBur = new Map(data.filter(row=>row.bur != null).map(row=>[row.bur,row.colly]));
+  // Events during synchronization are baseline only, never notifications.
+  for(const [bur,value] of pendingColly) collyByBur.set(bur,value);
+  pendingColly.clear();
+  collyBaselineReady = true;
+ } catch(error){
+  if(epoch === collyEpoch) {collyByBur.clear(); collyBaselineReady=false; console.error('Sinkronisasi colly:',error);}
+ }
+}
+function handleCollyChange(event){
+ const row = event.new ?? {};
+ const old = event.old ?? {};
+ if(event.eventType === 'DELETE') {
+  if(old.bur != null) {collyByBur.delete(old.bur); pendingColly.delete(old.bur);}
+  return;
+ }
+ if(row.bur == null || !Object.prototype.hasOwnProperty.call(row,'colly')) return;
+ if(!collyBaselineReady) {pendingColly.set(row.bur,row.colly); return;}
+ const known = collyByBur.has(row.bur);
+ const previous = collyByBur.get(row.bur);
+ collyByBur.set(row.bur,row.colly);
+ if(event.eventType === 'UPDATE' && known && !collyFilled(previous) && collyFilled(row.colly)) void playNewDataSound();
+}
 const tabs = [document.querySelector('#tab-false'), document.querySelector('#tab-true')];
 function render(){
  const filtered = cachedData.filter(item => item.new === activeNew);
@@ -245,17 +286,12 @@ async function load(){
 }
 refresh.addEventListener('click',load);
 client.channel('lakamistank-dashboard').on('postgres_changes',{event:'*',schema:'public',table:'lakamistank'},event=>{
- if(event.eventType === 'UPDATE' &&
-    Object.prototype.hasOwnProperty.call(event.old ?? {}, 'colly') &&
-    Object.prototype.hasOwnProperty.call(event.new ?? {}, 'colly') &&
-    (event.old.colly === null || event.old.colly === '') &&
-    event.new.colly !== null && event.new.colly !== '') {
-  playNewDataSound();
- }
+ handleCollyChange(event);
  load();
 }).subscribe(state=>{
  status.textContent=state==='SUBSCRIBED'?'Realtime aktif':state==='CHANNEL_ERROR'||state==='TIMED_OUT'?'Realtime terputus':'Menghubungkan…';
- if(state==='SUBSCRIBED') load();
+ if(state==='SUBSCRIBED') {void seedCollyBaseline(); load();}
+ else if(state==='CHANNEL_ERROR' || state==='TIMED_OUT' || state==='CLOSED') {++collyEpoch; collyBaselineReady=false; collyByBur.clear(); pendingColly.clear();}
 });
 load();
 </script>
